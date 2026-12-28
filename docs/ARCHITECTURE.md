@@ -14,7 +14,7 @@ bbtube has two halves. Both are small enough to read in one sitting:
  │   ├─ Screen (Canvas)  Home / Results / Video /      │◀──────▶│   ├─ /app/bbtube.jad|jar  install   │
  │   │                   Preview                        │        │   ├─ /api/search|video|thumb|play   │──▶ Invidious :3000
  │   ├─ VideoScreen (Canvas) + MMAPI Player ───────────│────────│──▶├─ /v/ID.mp4  (Range, 206)        │      (Docker)
- │   ├─ Form  Options                                  │        │   ├─ /frame  storyboard crops       │
+ │   ├─ Screen  Options                                  │        │   ├─ /frame  storyboard crops       │
  │   └─ RecordStore  server address, recent searches   │        │   ├─ /log    phone → bbtube.log     │
  │                                                     │        │   └─ /, /search, /watch, /play  web │
  │  BlackBerry Browser ─▶ /play ─▶ Media Player        │        │  ffmpeg (libx264, aac_at)  cache/   │
@@ -54,7 +54,7 @@ Everything is in one class, `BBTube extends MIDlet implements CommandListener, P
 | `Screen extends Canvas` | A generic drawn list screen. Home, Results, Video and Preview are all `Screen`s holding different rows. It handles painting, the selection bar, scrolling and keys. |
 | `VideoScreen extends Canvas` | The in-app player: header, video area, control bar, waiting states, seeking. |
 
-Options is the one stock LCDUI `Form`, because it needs a real editable `TextField` for the server address.
+Options is a `Screen` too: the server address is typed into the same drawn box as Home's search.
 
 ### 2.2 Navigation and commands
 
@@ -172,13 +172,13 @@ All inputs are validated:
 
 ### 3.2 Talking to Invidious
 
-`api(path)` is `urllib.request.urlopen("http://localhost:3000" + path, timeout=15)`. Endpoints used:
+`api(path)` fetches `INVIDIOUS + path` (default `http://localhost:3000`) with `User-Agent: bbtube`. Endpoints used:
 
 - `/api/v1/search?q=…&type=video&page=N&fields=videoId,title,author,lengthSeconds`
 - `/api/v1/videos/ID?fields=title,author,lengthSeconds,formatStreams`
 - `/api/v1/storyboards/ID?width=160&height=90` (WebVTT that points at sprite sheets)
 - `/vi/ID/default.jpg`, `/vi/ID/mqdefault.jpg` (thumbnails)
-- `/latest_version?id=ID&itag=18&local=true` (the 360p MP4 stream, proxied by Invidious)
+- `/latest_version?id=ID&itag=N&local=true` (streams proxied by Invidious). `pick_streams` uses itag 18 (360p MP4 with sound) when listed, else a video track of 360p or lower plus an AAC audio track, which ffmpeg joins.
 
 The `fields=` parameter keeps responses small.
 
@@ -187,7 +187,7 @@ The `fields=` parameter keeps responses small.
 The 9780's hardware decoder only plays **H.264 Baseline**, but YouTube's 360p MP4 (itag 18) is H.264 *Main*. With Main, the phone played the audio and reported "video format not supported". So each video is converted once:
 
 ```
-ffmpeg -i <invidious itag 18>
+ffmpeg -i <itag 18>   (or -i <video track> -i <audio track> -map 0:v:0 -map 1:a:0)
   -vf scale=480:360:force_original_aspect_ratio=decrease:force_divisible_by=2  -fpsmax 30
   -c:v libx264 -profile:v baseline -level 3.0 -pix_fmt yuv420p -preset veryfast
   -b:v 600k -maxrate 700k -bufsize 1400k

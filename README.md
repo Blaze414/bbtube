@@ -6,7 +6,7 @@
 
 The phone app is a Java ME (MIDP 2.0 / CLDC 1.1) MIDlet. It draws its own screens to match the BlackBerry OS 6 look. The Mac side searches through Invidious, makes thumbnails and preview frames, and converts each video to a format the 9780 can decode. It also serves the app for installation over Wi‑Fi.
 
-Current version: **1.3.4**
+Current version: **1.3.7**
 
 ![bbtube on a BlackBerry Bold 9780: home, typing a search, results, video page, conversion progress, in-app player](docs/screenshots/overview.png)
 
@@ -19,6 +19,7 @@ Current version: **1.3.4**
 ### On the phone
 - **Native OS 6 look.** Every screen is drawn on a Canvas: dark gradient title bar with the app icon, white list rows, grey section bands, the blue gradient selection bar and a scroll indicator, all in the style of BlackBerry's own apps.
 - **Type to search.** Start typing on the home screen and the text goes straight into the search box. It has a blinking caret and a placeholder. Enter runs the search, and Delete removes characters.
+- **Home feed.** Popular or trending videos with thumbnails, right under the search box.
 - **Recent searches.** The last 8 searches are kept on the phone (RecordStore). Typing filters them, and the BlackBerry menu's *Delete* removes one.
 - **Search results with thumbnails.** Each result shows a 120×67 thumbnail with the video length burned in (red **LIVE** for live streams), the title and the channel. *More Results* loads the next page.
 - **Video page.** A large 192×108 thumbnail with a play overlay, plus the title and channel. It also has **Play in Media Player** and **Preview Frames**.
@@ -129,7 +130,7 @@ bbtube/
 
 - Tested on one device: a Bold 9780 on BlackBerry OS 6.
 - The app is unsigned. The phone asks for permission on first network use, unless *Set Application Permissions* is ticked at install time.
-- Videos must have YouTube's 360p MP4 stream (itag 18) for conversion.
+- Videos are converted from the 360p MP4 (itag 18), or, where an instance doesn't offer it, from separate video (360p or lower) and audio tracks.
 - The first play of a video waits for the conversion to finish. How long depends on the video's length and the Mac. Opening the video page starts it early, so it's often done by the time Play is pressed.
 - The Mac and phone must be on the same network. There is no authentication, so don't expose port 8090 to the internet.
 

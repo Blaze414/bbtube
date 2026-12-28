@@ -38,15 +38,19 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
 
     // row kinds and what picking them does
     static final int SEARCHBOX = 0, SECTION = 1, ACTION = 2, VIDEO = 3, HERO = 4, NOTE = 5, FRAMES = 6;
-    static final int NONE = 0, SEARCH_TYPED = 1, RECENT = 2, OPEN_VIDEO = 3, MORE = 4, PLAY = 5, MEDIA_PLAYER = 6, PREVIEW = 7;
+    static final int NONE = 0, SEARCH_TYPED = 1, RECENT = 2, OPEN_VIDEO = 3, MORE = 4, PLAY = 5, MEDIA_PLAYER = 6, PREVIEW = 7, SAVE = 8;
 
     private Display display;
     private String server; // host:port of bbtube on the Mac
-    private Screen home, results, details, preview;
-    private Form options;
-    private TextField serverField;
+    private Screen home, results, details, preview, options;
+    private final Vector feed = new Vector(); // Home's trending videos, kept so typing doesn't reload them
+    private boolean feedLoading;
+    private String feedTitle;
+    private Screen detailsFrom; // where Back from a video goes: Home or the results
+    private String serverText; // what's in the address box on Options
     private String typed = ""; // what's in the search box on Home
     private boolean caretOn;
+    private boolean searching; // the search box was clicked or typed in: recent searches instead of the feed
     private final Vector recent = new Vector(); // recent searches, newest first
     private String lastQuery;
     private int page;
@@ -66,7 +70,6 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
     private Image logo, iSearch, iRecent, iMore, iMedia, iPreview, playOverlay;
 
     private final Command cOpen = new Command("Open", Command.OK, 1); // the highlighted row, on every list screen
-    private final Command cSearch = new Command("Search", Command.OK, 1); // Home's Open: the typed text or a recent search
     private final Command cDelete = new Command("Delete", Command.SCREEN, 3);
     private final Command cMore = new Command("More Results", Command.SCREEN, 2);
     private final Command cPlay = new Command("Play", Command.SCREEN, 2);
@@ -81,7 +84,7 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
     protected void startApp() {
         if (display != null) return; // resumed from the background
         display = Display.getDisplay(this);
-        server = loadServer();
+        server = hostPort(loadServer());
         loadRecent();
         logo = icon("/logo.png");
         iSearch = icon("/search.png");
@@ -91,10 +94,11 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
         iPreview = icon("/preview.png");
         playOverlay = icon("/play.png");
         home = new Screen("bbtube");
-        home.addCommand(cSearch);
+        home.addCommand(cOpen);
         home.addCommand(cDelete);
         home.addCommand(cOptions);
         showHome();
+        loadFeed();
         new Thread() { // blinks the search box's cursor and turns the player's waiting spinner
             public void run() {
                 for (int n = 0; ; n++) {
@@ -111,6 +115,8 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
                     if (n % 4 == 0) {
                         caretOn = !caretOn;
                         if (home.isShown()) home.repaint(0, headerHeight(), home.getWidth(), fText.getHeight() + 30);
+                        Screen o = options;
+                        if (o != null && o.isShown()) o.repaint();
                     }
                 }
             }
@@ -133,7 +139,7 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
     }
 
     private void handle(Command c, Displayable d) {
-        if ((c == cOpen || c == cSearch) && d instanceof Screen) {
+        if (c == cOpen && d instanceof Screen) {
             pick(((Screen) d).selected());
         } else if (c == cDelete) {
             Row r = home.selected();
@@ -155,18 +161,21 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
             togglePause();
         } else if (c == cOptions) {
             showOptions();
-        } else if (c == cSave || (c == cBack && d == options)) { // Back keeps the change, nothing typed is lost
-            String s = serverField.getString().trim();
-            if (s.length() > 0 && !s.equals(server)) {
+        } else if (c == cSave || (c == cBack && d == options)) { // Back discards: a half-typed address would outlive a reinstall
+            String s = hostPort(serverText);
+            if (c == cSave && s.length() > 0 && !s.equals(server)) {
                 server = s;
                 transport = -1;
                 saveServer(s);
+                feed.removeAllElements(); // another Mac: its own feed
             }
             options = null;
             showHome();
+            loadFeed();
         } else if (c == cBack) {
             if (d == home) { // Escape clears the search box, as in BlackBerry's own search
                 typed = "";
+                searching = false;
                 showHome();
             } else if (d == videoCanvas) {
                 stopPlayer();
@@ -177,10 +186,11 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
                 display.setCurrent(details);
             } else if (d == details) {
                 details = null;
-                display.setCurrent(results);
+                display.setCurrent(detailsFrom);
             } else { // results
                 searchGen++;
                 showHome();
+                loadFeed(); // tries again if it failed at startup
             }
         }
     }
@@ -188,7 +198,13 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
     /** A row was picked: trackpad click, Enter, or Open in the menu. */
     private void pick(Row r) {
         if (r == null) return;
-        if (r.act == SEARCH_TYPED) runSearch(typed.trim());
+        if (r.act == SEARCH_TYPED) {
+            if (typed.trim().length() > 0) runSearch(typed.trim());
+            else {
+                searching = true;
+                showHome();
+            }
+        }
         else if (r.act == RECENT) runSearch(r.text);
         else if (r.act == OPEN_VIDEO) openVideo(r);
         else if (r.act == MORE) {
@@ -198,11 +214,12 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
         } else if (r.act == PLAY) playInApp();
         else if (r.act == MEDIA_PLAYER) playInMediaPlayer();
         else if (r.act == PREVIEW) showPreview();
+        else if (r.act == SAVE) handle(cSave, options);
     }
 
     // --- screens ---
 
-    /** Home: the search box, then recent searches, narrowed to the ones containing what's typed. */
+    /** Home: the search box over the video feed; once the box is clicked or typed in, over recent searches instead. */
     private void showHome() {
         home.clear();
         Row box = new Row(SEARCHBOX, "Search YouTube", iSearch);
@@ -210,7 +227,7 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
         home.add(box);
         String t = typed.trim().toLowerCase();
         boolean any = false;
-        for (int i = 0; i < recent.size(); i++) {
+        for (int i = 0; searching && i < recent.size(); i++) {
             String q = (String) recent.elementAt(i);
             if (q.toLowerCase().indexOf(t) < 0) continue;
             if (!any) home.add(new Row(SECTION, "Recent Searches", null));
@@ -219,30 +236,100 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
             r.act = RECENT;
             home.add(r);
         }
-        if (recent.isEmpty()) home.add(new Row(NOTE, "Your searches will show up here.", null));
-        if (typed.length() > 0) home.addCommand(cBack); // Back clears the box; with it empty there's nothing to go back to
+        if (!searching) addFeed();
+        else if (recent.isEmpty()) home.add(new Row(NOTE, "Your searches will show up here.", null));
+        if (searching) home.addCommand(cBack); // Back leaves the search; on the feed there's nothing to go back to
         else home.removeCommand(cBack);
         if (display.getCurrent() != home) display.setCurrent(home);
     }
 
-    /** A key on Home that edits the search box; false for keys that move or pick instead. */
-    private boolean typing(int key) {
+    private void addFeed() {
+        if (feed.isEmpty()) return;
+        home.add(new Row(SECTION, feedTitle, null));
+        for (int i = 0; i < feed.size(); i++) home.add((Row) feed.elementAt(i));
+    }
+
+    private void loadFeed() {
+        if (feedLoading || !feed.isEmpty()) return;
+        feedLoading = true;
+        new Thread() {
+            public void run() {
+                final Vector found = new Vector();
+                try {
+                    String[] lines = lines(get("/api/home"));
+                    if (lines.length > 0) feedTitle = lines[0]; // which list the Mac used
+                    for (int i = 1; i < lines.length; i++) {
+                        Row r = videoRow(lines[i]);
+                        if (r != null) found.addElement(r);
+                    }
+                } catch (Throwable e) {
+                    log("home: " + e); // search still works, so no alert
+                }
+                display.callSerially(new Runnable() { // on the UI thread, so it can't race typing
+                    public void run() {
+                        for (int i = 0; i < found.size(); i++) feed.addElement(found.elementAt(i));
+                        if (!searching) addFeed();
+                    }
+                });
+                loadThumbs(home, found);
+                feedLoading = false;
+            }
+        }.start();
+    }
+
+    /** A video row from one line of the Mac's listing, or null if the line is short. */
+    private Row videoRow(String line) {
+        String[] f = split(line, '\t'); // id, length or "live", title, channel
+        if (f.length < 4) return null;
+        Row r = new Row(VIDEO, f[2], null);
+        r.act = OPEN_VIDEO;
+        r.id = f[0];
+        r.length = f[1];
+        r.sub = f[3];
+        return r;
+    }
+
+    private void loadThumbs(Screen s, Vector videos) {
+        for (int i = 0; i < videos.size() && (s == home || s == results); i++) { // stops for an abandoned search
+            Row r = (Row) videos.elementAt(i);
+            try {
+                byte[] img = get("/api/thumb?v=" + r.id + "&size=" + THUMB_W + "&t=" + urlEncode(r.length));
+                r.img = Image.createImage(img, 0, img.length);
+                s.repaint();
+            } catch (Throwable e) {
+                log("thumb: " + e); // a missing thumbnail is not worth an alert
+            }
+        }
+    }
+
+    /** A key that edits the text box on Home or Options; false for keys that move or pick instead. */
+    private boolean typing(Screen s, int key) {
+        boolean address = s == options;
+        String t = address ? serverText : typed;
         if (key == 8 || key == 127) { // Delete
-            if (typed.length() > 0) typed = typed.substring(0, typed.length() - 1);
+            if (t.length() > 0) t = t.substring(0, t.length() - 1);
         } else if ((key >= 32 && key < 127) || (key >= 160 && key < 0x3000)) { // not trackpad, phone or media keys
-            if (key == ' ' && typed.length() == 0) return true;
-            if (typed.length() < 100) typed += (char) key;
+            if (key == ' ' && (address || t.length() == 0)) return true;
+            if (t.length() < 100) t += (char) key;
         } else {
             return false;
         }
         caretOn = true;
-        showHome();
+        if (address) {
+            serverText = t;
+            s.repaint();
+        } else {
+            typed = t;
+            searching = true;
+            showHome();
+        }
         return true;
     }
 
     private void runSearch(String q) {
         if (q.length() == 0) return;
-        typed = ""; // Home shows all recent searches again on the way back
+        typed = ""; // Home shows the feed again on the way back
+        searching = false;
         lastQuery = q;
         for (int i = recent.size() - 1; i >= 0; i--) {
             if (q.equalsIgnoreCase((String) recent.elementAt(i))) recent.removeElementAt(i);
@@ -281,13 +368,8 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
                 if (gen != searchGen) return;
                 Vector added = new Vector();
                 for (int i = 0; i < lines.length; i++) {
-                    String[] f = split(lines[i], '\t'); // id, length or "live", title, channel
-                    if (f.length < 4) continue;
-                    Row r = new Row(VIDEO, f[2], null);
-                    r.act = OPEN_VIDEO;
-                    r.id = f[0];
-                    r.length = f[1];
-                    r.sub = f[3];
+                    Row r = videoRow(lines[i]);
+                    if (r == null) continue;
                     s.add(r);
                     added.addElement(r);
                 }
@@ -298,16 +380,7 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
                 Row more = new Row(ACTION, "More Results", iMore);
                 more.act = MORE;
                 s.add(more);
-                for (int i = 0; i < added.size() && gen == searchGen; i++) {
-                    Row r = (Row) added.elementAt(i);
-                    try {
-                        byte[] img = get("/api/thumb?v=" + r.id + "&size=" + THUMB_W + "&t=" + urlEncode(r.length));
-                        r.img = Image.createImage(img, 0, img.length);
-                        s.repaint();
-                    } catch (Throwable e) {
-                        log("thumb: " + e); // a missing thumbnail is not worth an alert
-                    }
-                }
+                loadThumbs(s, added);
             }
         }.start();
     }
@@ -330,6 +403,7 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
         s.addCommand(cPreview);
         s.addCommand(cBack);
         details = s;
+        detailsFrom = (Screen) display.getCurrent();
         display.setCurrent(s);
         new Thread() {
             public void run() {
@@ -389,31 +463,24 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
     }
 
     private void showOptions() {
-        Form f = new Form(null);
-        f.append(header(f, "Options"));
-        serverField = new TextField("Server:", server, 64, TextField.URL);
-        f.append(serverField);
-        f.append(new StringItem(null, "\nAddress and port of bbtube on your Mac.\n\nbbtube " + getAppProperty("MIDlet-Version")));
-        f.addCommand(cSave);
-        f.addCommand(cBack);
-        f.setCommandListener(this);
-        options = f;
-        display.setCurrent(f);
+        serverText = server;
+        options = new Screen("Options");
+        options.add(new Row(SECTION, "Mac Server", null));
+        Row box = new Row(SEARCHBOX, "192.168.1.10:8090", null);
+        box.act = SAVE;
+        options.add(box);
+        options.add(new Row(NOTE, "Your Mac's address and port", null));
+        options.add(new Row(SECTION, "About", null));
+        options.add(new Row(ACTION, "bbtube " + getAppProperty("MIDlet-Version"), logo));
+        options.addCommand(cSave);
+        options.addCommand(cBack);
+        display.setCurrent(options);
     }
 
     private Row action(String label, Image img, int act) {
         Row r = new Row(ACTION, label, img);
         r.act = act;
         return r;
-    }
-
-    /** The drawn header as an image, for the two form screens that need a real text field. */
-    private ImageItem header(Form f, String title) {
-        int w = f.getWidth(), h = headerHeight();
-        if (w <= 0) w = home.getWidth(); // not laid out yet
-        Image m = Image.createImage(w, h);
-        paintHeader(m.getGraphics(), w, h, title, "");
-        return new ImageItem(null, Image.createImage(m), ImageItem.LAYOUT_LEFT | ImageItem.LAYOUT_NEWLINE_AFTER, title);
     }
 
     private int headerHeight() {
@@ -576,12 +643,12 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
 
         protected void keyPressed(int key) {
             logKey(this, key);
-            if (this == home && typing(key)) return;
+            if ((this == home || this == options) && typing(this, key)) return;
             move(key);
         }
 
         protected void keyRepeated(int key) {
-            if (this == home && (key == 8 || key == 127)) typing(key); // holding Delete keeps deleting
+            if ((this == home || this == options) && (key == 8 || key == 127)) typing(this, key); // holding Delete keeps deleting
             else move(key);
         }
 
@@ -679,7 +746,7 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
                     tx += r.img.getWidth() + 10;
                 }
                 g.setFont(fText);
-                String t = typed;
+                String t = this == options ? serverText : typed;
                 while (fText.stringWidth(t) > bx + bw - 14 - tx) t = t.substring(1); // long text: show its end
                 if (t.length() == 0) {
                     g.setColor(0x9a9a9a);
@@ -1261,6 +1328,14 @@ public class BBTube extends MIDlet implements CommandListener, PlayerListener {
         int n = s.length();
         while (n > 0 && f.stringWidth(s.substring(0, n) + "...") > width) n--;
         return s.substring(0, n).trim() + "...";
+    }
+
+    /** "http://host:port/" or "host:port" to "host:port": the address may be saved either way. */
+    static String hostPort(String s) {
+        s = s.trim();
+        if (s.toLowerCase().startsWith("http://")) s = s.substring(7);
+        int slash = s.indexOf('/');
+        return slash < 0 ? s : s.substring(0, slash);
     }
 
     /** "4:57" or "1:02:05" to seconds; 0 if it isn't a length (e.g. "live"). */

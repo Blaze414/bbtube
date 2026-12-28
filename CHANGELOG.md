@@ -2,6 +2,19 @@
 
 Versions are the `MIDlet-Version` in `src/manifest.txt`. Server changes are listed with the app version they shipped alongside.
 
+## 1.3.7
+- Fixed "Can't connect" when the server address in Options was entered with `http://` or a trailing slash.
+
+## 1.3.6
+- **Home:** recent searches appear only after you click the search box or start typing. Back returns to the feed.
+
+## 1.3.5
+- **Home** shows a video feed with thumbnails under the search box. The feed is the instance's popular videos, or trending ones (often gaming only).
+- Back from a video opened on Home returns to Home.
+- **Options** is drawn in the same style as the other screens, replacing the plain system form.
+- **Server:** the Invidious instance can be set with the `INVIDIOUS` environment variable.
+- **Server:** works with instances that offer no 360p MP4, by joining separate video and audio tracks.
+
 ## 1.3.4
 - **Player:** the video no longer appears full size for a moment at start. It stays hidden until `prefetch()` reports its real size, then it's placed and shown.
 

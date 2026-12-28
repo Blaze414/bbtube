@@ -27,15 +27,18 @@ One line per video:
 ```
 An empty `q` gives an empty body.
 
+### `GET /api/home`
+The feed on the app's Home screen. Line 1 is the section title; each following line is a video, as in `/api/search`. The list is the instance's *popular* videos, else *trending*, else *trending gaming*, with live streams and entries without a length removed. The body is empty if none of them has a video.
+
 ### `GET /api/video?v=<id>`
 ```
 line 1: title
 line 2: channel
 line 3: length ("4:57")
-line 4: 1 if a 360p MP4 (itag 18) exists, else 0
+line 4: 1 if the video can be converted, else 0
 line 5+: <time "1:23"> \t <frame path>      (0–6 preview frames)
 ```
-Side effect: starts converting the video if it has a 360p stream, so it's usually ready by the time the user presses Play.
+Side effect: with a local Invidious, starts converting the video, so it's usually ready by the time the user presses Play.
 
 ### `GET /api/thumb?v=<id>&size=<80|120|160|192>&t=<length|live>`
 A 16:9 JPEG `size` pixels wide. With `t`, the length box (or a red LIVE box) is burned into the bottom-right corner. The response is cacheable.

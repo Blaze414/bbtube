@@ -11,6 +11,7 @@ to Baseline (cached in cache/), and storyboard sheets are WebP, so preview frame
 """
 import html
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -23,7 +24,9 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-INVIDIOUS = "http://localhost:3000"
+INVIDIOUS = os.environ.get("INVIDIOUS", "http://localhost:3000").rstrip("/")
+LOCAL = urllib.parse.urlsplit(INVIDIOUS).hostname in ("localhost", "127.0.0.1")
+AGENT = "bbtube"  # our own name: some public instances refuse the default Python and ffmpeg ones
 PORT = 8090
 FRAMES = 6
 HERE = Path(__file__).parent
@@ -65,7 +68,7 @@ a{color:inherit;text-decoration:none}
 
 
 def api(path):
-    with urllib.request.urlopen(INVIDIOUS + path, timeout=15) as r:
+    with urllib.request.urlopen(urllib.request.Request(INVIDIOUS + path, headers={"User-Agent": AGENT}), timeout=15) as r:
         return r.read()
 
 
@@ -94,23 +97,61 @@ def frame_url(path, crop):
     return "/frame?" + urllib.parse.urlencode({"p": path, "c": crop})
 
 
+def pick_streams(info):
+    """The itags to convert from: [18] (360p MP4 with sound), else [video, audio] from the separate tracks, else []."""
+    if any(f.get("itag") == "18" for f in info.get("formatStreams") or []):
+        return ["18"]
+    video, audio = {}, []
+    for f in info.get("adaptiveFormats") or []:
+        kind, itag = f.get("type", ""), str(f.get("itag", ""))
+        height = re.match(r"\d+", f.get("qualityLabel") or f.get("resolution") or "")
+        if kind.startswith("video/") and height and int(height[0]) <= 360:  # the screen is 480x360
+            video[("avc1" in kind, int(height[0]))] = itag
+        elif itag in ("139", "140"):
+            audio.append(itag)
+    return [video[max(video)], max(audio)] if video and audio else []
+
+
 def video_data(vid):
-    """(info, has_360p_mp4, preview cues) for one video."""
-    info = json.loads(api(f"/api/v1/videos/{vid}?fields=title,author,lengthSeconds,formatStreams"))
-    has360 = any(f.get("itag") == "18" for f in info.get("formatStreams", []))
+    """(info, can_be_converted, preview cues) for one video."""
+    info = json.loads(api(f"/api/v1/videos/{vid}?fields=title,author,lengthSeconds,formatStreams,adaptiveFormats"))
+    playable = bool(pick_streams(info))
     try:
         cues = pick_cues(api(f"/api/v1/storyboards/{vid}?width=160&height=90").decode(),
                          int(info.get("lengthSeconds") or 0))
     except Exception:  # many videos have no storyboard: just skip the preview
         cues = []
-    if has360:
+    if playable and LOCAL:  # don't pull whole videos from someone else's server until Play is pressed
         conversion(vid)  # start converting now, so it's (nearly) ready by the time Play is pressed
-    return info, has360, cues
+    return info, playable, cues
 
 
 def search_videos(q, pg):
     params = urllib.parse.urlencode({"q": q, "type": "video", "page": pg, "fields": "videoId,title,author,lengthSeconds"})
     return [v for v in json.loads(api("/api/v1/search?" + params)) if VIDEO_ID.fullmatch(v.get("videoId", ""))]
+
+
+def playable_only(videos):
+    """Videos with a length: feeds also carry live streams and entries that can't be converted."""
+    return [v for v in videos if VIDEO_ID.fullmatch(v.get("videoId", "")) and v.get("lengthSeconds") and not v.get("liveNow")]
+
+
+def home_videos():
+    """(section title, videos) for the app's Home: the instance's popular list, else trending, else trending gaming."""
+    for title, path in (("Popular", "popular"), ("Trending", "trending"), ("Trending in Gaming", "trending?type=gaming")):
+        try:
+            found = playable_only(json.loads(api("/api/v1/" + path)))
+        except Exception:  # an instance can switch a feed off
+            found = []
+        if found:
+            return title, found[:20]
+    return "", []
+
+
+def listing(videos):
+    """The app's video lines: id, length or "live", title, channel."""
+    return [tsv(v["videoId"], duration(v.get("lengthSeconds")) if v.get("lengthSeconds") else "live",
+                v.get("title", ""), v.get("author", "")) for v in videos]
 
 
 JOBS = {}  # video id -> thread converting it
@@ -134,13 +175,19 @@ def convert(vid):
     ffmpeg's built-in one overshoots to about 0 dB with the same settings."""
     out, part = CACHE / f"{vid}.mp4", CACHE / f"{vid}.part"
     try:
-        length = int(json.loads(api(f"/api/v1/videos/{vid}?fields=lengthSeconds")).get("lengthSeconds") or 0)
+        info = json.loads(api(f"/api/v1/videos/{vid}?fields=lengthSeconds,formatStreams,adaptiveFormats"))
     except Exception:
-        length = 0  # the progress bar just stays at 0%
+        info = {}  # try the 360p MP4 anyway; the progress bar just stays at 0%
+    length = int(info.get("lengthSeconds") or 0)
+    itags = pick_streams(info) or ["18"]
+    inputs = []
+    for itag in itags:
+        inputs += ["-user_agent", AGENT, "-i", f"{INVIDIOUS}/latest_version?id={vid}&itag={itag}&local=true"]
     with ENCODERS, tempfile.TemporaryFile() as err:  # stderr to a file: a full pipe would stall ffmpeg
         CACHE.mkdir(exist_ok=True)
         proc = subprocess.Popen(
-            ["ffmpeg", "-v", "error", "-progress", "pipe:1", "-nostats", "-y", "-i", f"{INVIDIOUS}/latest_version?id={vid}&itag=18&local=true",
+            ["ffmpeg", "-v", "error", "-progress", "pipe:1", "-nostats", "-y", *inputs,
+             *(["-map", "0:v:0", "-map", "1:a:0"] if len(itags) > 1 else []),
              "-vf", "scale=480:360:force_original_aspect_ratio=decrease:force_divisible_by=2", "-fpsmax", "30",
              "-c:v", "libx264", "-profile:v", "baseline", "-level", "3.0", "-pix_fmt", "yuv420p", "-preset", "veryfast",
              "-b:v", "600k", "-maxrate", "700k", "-bufsize", "1400k",
@@ -251,7 +298,10 @@ def page(title, body, q=None, head=""):
 
 
 def clip(text, n=70):
-    return text if len(text) <= n else text[:n - 3].rstrip() + "..."
+    if len(text) <= n:
+        return text
+    i = text.rfind(" ", 0, n - 2)  # last space whose prefix still fits with "..."
+    return (text[:i] if i > 0 else text[:n - 3]).rstrip() + "..."
 
 
 def badge(seconds):
@@ -278,7 +328,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         routes = {"/": self.home, "/search": self.search, "/watch": self.watch, "/frame": self.frame,
-                  "/icon.png": self.icon, "/api/search": self.api_search, "/api/video": self.api_video,
+                  "/icon.png": self.icon, "/api/search": self.api_search, "/api/home": self.api_home, "/api/video": self.api_video,
                   "/api/thumb": self.api_thumb, "/api/play": self.api_play, "/play": self.play, "/log": self.log,
                   "/app/bbtube.jad": self.app_jad, "/app/bbtube.jar": self.app_jar}
         if THUMB.fullmatch(url.path):
@@ -311,17 +361,20 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             pg = 1
         q = qs.get("q", "").strip()
-        self.text([tsv(v["videoId"], duration(v.get("lengthSeconds")) if v.get("lengthSeconds") else "live",
-                       v.get("title", ""), v.get("author", "")) for v in search_videos(q, pg)] if q else [])
+        self.text(listing(search_videos(q, pg)) if q else [])
+
+    def api_home(self, qs):
+        title, videos = home_videos()
+        self.text([tsv(title)] + listing(videos) if videos else [])
 
     def api_video(self, qs):
-        """Lines: title, author, duration, 1/0 for 360p available, then one 'time<TAB>frame path' per preview frame."""
+        """Lines: title, author, duration, 1/0 for playable, then one 'time<TAB>frame path' per preview frame."""
         vid = qs.get("v", "")
         if not VIDEO_ID.fullmatch(vid):
             return self.bad("Bad video id.")
-        info, has360, cues = video_data(vid)
+        info, playable, cues = video_data(vid)
         self.text([tsv(info.get("title", "")), tsv(info.get("author", "")), duration(info.get("lengthSeconds")),
-                   "1" if has360 else "0"] + [tsv(t, frame_url(p, c)) for t, p, c in cues])
+                   "1" if playable else "0"] + [tsv(t, frame_url(p, c)) for t, p, c in cues])
 
     def api_thumb(self, qs):
         """16:9 thumbnail, 80 (default), 120, 160 or 192 pixels wide; t=4:57 or t=live adds the length box."""
@@ -411,10 +464,10 @@ class Handler(BaseHTTPRequestHandler):
         vid = qs.get("v", "")
         if not VIDEO_ID.fullmatch(vid):
             return self.bad("Bad video id.")
-        info, has360, cues = video_data(vid)
+        info, playable, cues = video_data(vid)
         hero = (f'<span class="hero"><img src="/vi/{vid}/mqdefault.jpg" width="320" height="180" alt="">'
                 f'{badge(info.get("lengthSeconds"))}</span>')
-        if has360:
+        if playable:
             # thumbnail and button are one link: one trackpad stop, and the whole area is tappable on touch Bolds
             player = f'<a class="play" href="/play?v={vid}">{hero}<span class="btn">Play video</span></a>'
         else:

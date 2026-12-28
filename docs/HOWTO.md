@@ -38,7 +38,22 @@ cd ~/invidious && docker compose up -d
 curl -s 'http://localhost:3000/api/v1/search?q=test' | head -c 200
 ```
 
-See the [Invidious installation docs](https://docs.invidious.io/installation/). To point bbtube at a different instance, change `INVIDIOUS` at the top of `bbtube.py`.
+See the [Invidious installation docs](https://docs.invidious.io/installation/).
+
+### Use another Invidious instance
+
+Set `INVIDIOUS` when starting bbtube:
+
+```bash
+INVIDIOUS=https://yt.chocolatemoo53.com python3 ~/bbtube/bbtube.py
+```
+
+The instance must allow API access and proxied streams. With a public instance:
+
+- bbtube identifies itself as `bbtube`, because some refuse the default Python and ffmpeg names.
+- Videos are converted only when you press Play, not when a video page opens.
+- Preview Frames is empty if the instance has no storyboards.
+- It's someone else's server: it can be slow, rate-limit you or change its rules.
 
 ### Start bbtube
 
@@ -84,6 +99,8 @@ The app reads the server address from its install descriptor, so there's nothing
 
 | Where | Action | Keys |
 |---|---|---|
+| Home | Open a video from the feed | Trackpad down to it, then **click** |
+| Home | Show recent searches | **Click** the search box (**Back** returns to the feed) |
 | Home | Search | Just type, then **Enter** |
 | Home | Fix a typo | **Delete** |
 | Home | Repeat a recent search | Trackpad to it, then **click** |
@@ -98,6 +115,7 @@ The app reads the server address from its install descriptor, so there's nothing
 | Player | Back / forward 10 s | Trackpad **left / right** (press several times to jump further) |
 | Anywhere | Go back | **Back** key (ESC) |
 | Anywhere | Server settings | **Menu → Options** |
+| Options | Keep or drop a new address | **Enter** saves, **Back** discards |
 
 **In-app player or Media Player?**
 
@@ -223,7 +241,7 @@ ffprobe -v error -show_entries stream=codec_name,profile,width,height ~/bbtube/c
 | "Can't reach the Mac" | Phone not on Wi‑Fi, wrong address, Mac firewall, or the server isn't running | Check Wi‑Fi, `curl` the server from the Mac, check **Menu → Options**, allow Python in the macOS firewall |
 | Permission prompt on every launch | App installed without *Set Application Permissions* | Reinstall with the box ticked, or **Options → Applications → bbtube → Edit Permissions** on the phone |
 | "Video format not supported" but audio plays | The phone got H.264 Main | It should always get the converted `/v/ID.mp4`. Check `ffprobe` shows `profile=Constrained Baseline` |
-| "This video couldn't be converted" | No itag 18 stream, or ffmpeg failed | `grep 'convert .* failed' ~/bbtube/bbtube.log`. Opening the video again retries |
+| "This video couldn't be converted" | No usable stream, or ffmpeg failed | `grep 'convert .* failed' ~/bbtube/bbtube.log`. Opening the video again retries |
 | Crackling audio | Hot master clipping the 9780's AAC decoder | Already handled by `loudnorm` + `aac_at`. Delete the cached file to re-encode with current settings |
 | Progress stays at 0% | Invidious didn't return `lengthSeconds` | Harmless: the video still converts, and playback starts when it's ready |
 | Thumbnails have no length box | ImageMagick missing, or the font path differs | `brew install imagemagick`, or change `BADGE_FONT` in `bbtube.py` |
@@ -245,5 +263,5 @@ ffprobe -v error -show_entries stream=codec_name,profile,width,height ~/bbtube/c
 | Video bitrate or size | `convert()` in `bbtube.py` |
 | Concurrent encodes | `ENCODERS = threading.Semaphore(2)` |
 | Number of preview frames | `FRAMES` in `bbtube.py` |
-| Invidious address | `INVIDIOUS` in `bbtube.py` |
+| Invidious address | `INVIDIOUS` environment variable (default `http://localhost:3000`) |
 | Server port | `PORT` in `bbtube.py` (then reinstall the app, or change it in Options) |

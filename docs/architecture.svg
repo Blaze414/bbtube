@@ -22,7 +22,7 @@
   <text x="200" y="175" text-anchor="middle" font-weight="600">VideoScreen (Canvas) + MMAPI Player</text>
   <text x="200" y="191" text-anchor="middle" fill="#555" font-size="12">direct video · control bar · seek ±10 s</text>
   <rect x="56" y="206" width="138" height="40" rx="5" fill="#eaf3fd" stroke="#bcd6f3"/>
-  <text x="125" y="223" text-anchor="middle" font-weight="600">Options (Form)</text>
+  <text x="125" y="223" text-anchor="middle" font-weight="600">Options (Canvas)</text>
   <text x="125" y="239" text-anchor="middle" fill="#555" font-size="12">server address</text>
   <rect x="206" y="206" width="138" height="40" rx="5" fill="#eaf3fd" stroke="#bcd6f3"/>
   <text x="275" y="223" text-anchor="middle" font-weight="600">RecordStore</text>
@@ -63,7 +63,7 @@
   </g>
   <rect x="560" y="320" width="360" height="74" rx="8" fill="#fff4e5" stroke="#e8b46a"/>
   <text x="740" y="341" text-anchor="middle" font-weight="700">ffmpeg conversion (≤ 2 at once)</text>
-  <text x="740" y="359" text-anchor="middle" fill="#555" font-size="12">itag 18 (H.264 Main) → H.264 Baseline 3.0 ≤ 480×360</text>
+  <text x="740" y="359" text-anchor="middle" fill="#555" font-size="12">360p (H.264 Main) → H.264 Baseline 3.0 ≤ 480×360</text>
   <text x="740" y="375" text-anchor="middle" fill="#555" font-size="12">AAC 128k, loudnorm −16 LUFS / −3 dBTP (aac_at)</text>
   <text x="740" y="389" text-anchor="middle" fill="#555" font-size="12">cache/ keeps the last 10 · -progress → %</text>
 

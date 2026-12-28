@@ -23,6 +23,9 @@ public class TestBBTube {
         check(BBTube.seconds("live") == 0 && BBTube.seconds("") == 0, "seconds of a non-length");
         check(BBTube.clock(297).equals("4:57") && BBTube.clock(3725).equals("1:02:05"), "clock");
         check(BBTube.clock(0).equals("0:00") && BBTube.clock(65).equals("1:05"), "clock pads seconds");
+        check(BBTube.hostPort("http://10.0.0.2:8090/").equals("10.0.0.2:8090"), "scheme and slash dropped");
+        check(BBTube.hostPort(" HTTP://mac:8090//x ").equals("mac:8090"), "case, spaces, path");
+        check(BBTube.hostPort("10.0.0.2:8090").equals("10.0.0.2:8090"), "plain address kept");
         System.out.println("app helpers ok");
     }
 }
